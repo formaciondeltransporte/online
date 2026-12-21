@@ -29,7 +29,7 @@ const CONFIG = Object.freeze({"url":"https://rebuwrgxdnzqyafysrke.supabase.co","
 const $=id=>document.getElementById(id);
 let client=null, controller=null, generation=0, busy=false, verifiedUserId=null, playerRequest=0, interactiveAbort=null;
 function lock(message=''){
- generation++;verifiedUserId=null;closeDrivePlayer();controller?.abort();controller=null;
+ generation++;capPendingReports.clear();verifiedUserId=null;closeDrivePlayer();controller?.abort();controller=null;
  $('viewer').removeAttribute('srcdoc');$('portal').hidden=true;$('login').hidden=false;
  $('status').textContent=message;
 }
@@ -56,7 +56,7 @@ async function load(){
   const html=await data.text();
   if(current!==generation)return;
   if(!html.trim())throw new Error('El archivo de material está vacío.');
-  verifiedUserId=userData.user.id;$('viewer').srcdoc=html;$('login').hidden=true;$('portal').hidden=false;$('status').textContent='';
+  verifiedUserId=userData.user.id;$('viewer').srcdoc=prepareCapMaterial(html);$('login').hidden=true;$('portal').hidden=false;$('status').textContent='';
  }catch(error){if(current===generation)lock(error.message||'No se pudo abrir el material privado.');}
 }
 async function init(){
@@ -222,6 +222,55 @@ window.addEventListener('message',event=>{
 $('driveClose').addEventListener('click',()=>{closeDrivePlayer();$('viewer').focus();});
 $('driveCover').addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('driveOverlay').hidden){e.preventDefault();closeDrivePlayer();}});
+const CAP_INSERT=" if(topic.examMode&&menu.some(m=>m.id==='simulacros'&& !m.hiddenFromMenu &&m.groups.some(g=>g.topics.some(t=>t.key===topic.key||(t.testSections||[]).some(s=>s.key===topic.key))))){\n  const cap=JSON.parse(document.getElementById('capSimReport').textContent);\n  const scope=JSON.stringify(String(topic.key)).replace(/</g,'\\\\u003c');\n  fragment=fragment.replace(/<\\/body><\\/html>\\s*$/,tail=>'<script>const capReportKey='+scope+';'+cap+'</'+'script>'+tail);\n }\n";
+const CAP_QUIZ="(function(){\nlet last=null;\nconst chart=node('p','', 'small');chart.setAttribute('role','status');$('review').before(chart);\n$('finish').addEventListener('click',()=>{\n if($('results').hidden||selected.includes(null)||last===selected)return;\n last=selected;\n if(questions.every((q,i)=>selected[i]===q.correct)){chart.textContent='Sin fallos: no se genera informe.';return;}\n chart.textContent='Comprobando el informe de fallos\u2026';\n const attempt=Array.from(crypto.getRandomValues(new Uint8Array(18)),b=>b.toString(16).padStart(2,'0')).join('');\n const onStatus=event=>{\n  if(event.source!==parent||event.data?.type!=='cap-sim-resultado'||event.data.attempt!==attempt)return;\n  window.removeEventListener('message',onStatus);chart.textContent=String(event.data.text||'');\n };\n window.addEventListener('message',onStatus);\n setTimeout(()=>{window.removeEventListener('message',onStatus);if(chart.textContent==='Comprobando el informe de fallos\u2026')chart.textContent='No se pudo confirmar el env\u00edo.';},45000);\n parent.postMessage({type:'cap-sim-intento',attempt,bankKey:capReportKey,respuestas:questions.map((q,i)=>[String(q.id),selected[i]])},'*');\n});\n})();\n";
+const CAP_BRIDGE="let capSimPending=null;\nwindow.addEventListener('message',event=>{\n const d=event.data, frame=document.getElementById('testFrame');\n if(!frame)return;\n if(event.source===frame.contentWindow&&d?.type==='cap-sim-intento'){\n  capSimPending={source:event.source,attempt:d.attempt};parent.postMessage(d,'https://formaciondeltransporte.github.io');\n }else if(event.source===parent&&event.origin==='https://formaciondeltransporte.github.io'&&d?.type==='cap-sim-resultado'&&capSimPending?.attempt===d.attempt){\n  capSimPending.source.postMessage(d,'*');\n }\n});\n";
+const capReportPath='online/index.html';
+const contentPath=CONFIG.contentPath;
+const capPendingReports=new Set();
+function prepareCapMaterial(html){
+ if(contentPath!==capReportPath)return html;
+ const doc=new DOMParser().parseFromString(html,'text/html');
+ const catalog=doc.getElementById('catalogScript');
+ if(!catalog||!doc.getElementById('quizTemplate')||!doc.getElementById('menuConfig'))return html;
+ const source=catalog.textContent;
+ const downloadScript=doc.getElementById('capReportScript');
+ if(downloadScript)downloadScript.textContent=downloadScript.textContent.replace('PDF preparado en este dispositivo. No se ha enviado por correo.','PDF preparado en este dispositivo.');
+
+ const anchor=' return fragment;\n}';
+ if(source.split(anchor).length!==2||!source.includes('function buildQuiz(topic,bank)'))return html;
+ catalog.textContent=source.replace(anchor,()=>CAP_INSERT+anchor);
+ const report=doc.createElement('script');report.type='application/json';report.id='capSimReport';report.textContent=JSON.stringify(CAP_QUIZ).replace(/</g,'\\u003c');
+ const bridge=doc.createElement('script');bridge.textContent=CAP_BRIDGE;
+ catalog.before(report,bridge);
+ return '<!doctype html>\n'+doc.documentElement.outerHTML;
+}
+
+window.addEventListener('message',async event=>{
+ if(contentPath!==capReportPath||event.source!==$('viewer').contentWindow||event.origin!=='null'||$('portal').hidden||!verifiedUserId)return;
+ const d=event.data;
+ if(d?.type!=='cap-sim-intento'||typeof d.attempt!=='string'||!(/^[a-f0-9]{36}$/.test(d.attempt))||capPendingReports.has(d.attempt)||capPendingReports.size>=80||
+    typeof d.bankKey!=='string'||!(/^[A-Za-z0-9_-]{1,100}$/.test(d.bankKey))||
+    !Array.isArray(d.respuestas)||d.respuestas.length<1||d.respuestas.length>500||
+    d.respuestas.some(a=>!Array.isArray(a)||a.length!==2||typeof a[0]!=='string'||a[0].length<1||a[0].length>120||!Number.isInteger(a[1])||a[1]<0||a[1]>3))return;
+ capPendingReports.add(d.attempt);
+ const g=generation;
+ const notify=text=>{if(g===generation&&!$('portal').hidden)event.source.postMessage({type:'cap-sim-resultado',attempt:d.attempt,text},'*');};
+ try{
+  const {data:{session}}=await client.auth.getSession();
+  if(!session||g!==generation)return;
+  const r=await fetch(CONFIG.url+'/functions/v1/online-informe-alumnos',{method:'POST',headers:{apikey:CONFIG.key,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({attempt:d.attempt,bankKey:d.bankKey,respuestas:d.respuestas}),redirect:'error',signal:AbortSignal.timeout(30000)});
+  const info=await r.json().catch(()=>null);
+  if(!r.ok){notify('No se pudo confirmar el informe ('+r.status+'). Tu nota y la corrección siguen disponibles.');return;}
+  if(info?.modo==='aceptado_por_resend')notify('Informe de fallos enviado al profesor.');
+  else if(info?.modo==='comprobacion_sin_enviar')notify('Informe comprobado, sin envío. Fallos: '+info.fallos+'.');
+  else if(info?.modo==='desactivado')notify('');
+  else if(info?.modo==='sin_fallos')notify('Sin fallos: no se genera informe.');
+  else notify('No se pudo confirmar el informe.');
+ }catch{notify('No se pudo confirmar el informe. Tu nota y la corrección siguen disponibles.');}
+});
+
+
 
 init();
 </script></body></html>
