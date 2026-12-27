@@ -7,9 +7,18 @@
 
 [hidden]{display:none!important}.drive-overlay{position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;background:#000;overflow:hidden}.drive-overlay:fullscreen{width:100%;height:100%;background:#000}.drive-toolbar{display:flex;align-items:center;justify-content:space-between;padding:5px 12px;color:#fff;background:#101820;border-bottom:1px solid #ffffff24;flex:0 0 auto}.drive-toolbar button{width:auto;margin:0;padding:5px 13px;font-size:23px;background:#243747}.drive-surface{position:relative;flex:1;min-width:0;min-height:0;background:#000}.drive-surface iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}.drive-cover{position:absolute;right:0;top:0;width:64px;height:60px;background:#000;z-index:5;pointer-events:auto}.drive-overlay button:focus-visible{outline:2px solid #8ad5c1}
 .interactive-status{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:#e3edf6;background:#101820;z-index:6;line-height:1.55}.drive-toolbar strong{overflow-wrap:anywhere;max-width:90%}
+
+.cap-wm-surface{position:absolute;inset:0;pointer-events:none;z-index:8;overflow:hidden;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:space-around;justify-items:center;gap:12px}
+.cap-wm-surface span{font:700 clamp(12px,1.8vw,22px)/1.2 system-ui,sans-serif;transform:rotate(-22deg);color:rgba(34,68,87,.34);text-shadow:0 0 2px rgba(255,255,255,.75);max-width:95%;overflow-wrap:anywhere;text-align:center;user-select:none}
+#pdfProtectedView{position:absolute;inset:0;display:flex;flex-direction:column;background:#24313a;z-index:4}
+#pdfProtectedControls{display:flex;gap:12px;align-items:center;justify-content:center;padding:8px;color:#fff;background:#172732;flex:0 0 auto;z-index:9}
+#pdfProtectedControls button{width:auto;margin:0;padding:7px 12px}
+#pdfProtectedPage{min-height:0;flex:1;overflow:auto;text-align:center;padding:12px}
+#pdfProtectedCanvas{max-width:100%;height:auto;background:white;box-shadow:0 3px 15px #0006}
+.drive-surface:has(#pdfProtectedView:not([hidden])) #outerWatermark{display:none}
 </style></head><body>
 <main id="login"><section class="card"><small>FORMACIÓN DEL TRANSPORTE</small><h1 id="courseTitle">Material online</h1><p>Área privada de alumnos. Accede con tu correo y contraseña.</p><form id="form"><label for="email">Correo electrónico</label><input id="email" type="email" autocomplete="username" required><label for="password">Contraseña</label><input id="password" type="password" autocomplete="current-password" required><button id="submit" type="submit" disabled>Iniciar sesión</button></form><p id="status" role="status" aria-live="polite">Comprobando configuración…</p><footer>Área privada de formación</footer></section></main>
-<section id="portal" hidden><nav><strong id="courseNav">Material online</strong><button id="logout">Cerrar sesión</button></nav><iframe id="viewer" allowfullscreen title="Material online de Formación del Transporte" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"></iframe></section>
+<section id="portal" hidden><nav><strong id="courseNav">Material online</strong><button id="logout">Cerrar sesión</button></nav><iframe id="viewer" allowfullscreen title="Material online de Formación del Transporte" sandbox="allow-scripts allow-forms allow-modals"></iframe></section>
 
 <section id="driveOverlay" class="drive-overlay" role="dialog" aria-modal="true" aria-label="Vídeo de formación" hidden>
  <div class="drive-toolbar"><strong id="driveTitle">Vídeo de formación</strong><button id="driveClose" type="button" title="Cerrar vídeo" aria-label="Cerrar vídeo">×</button></div>
@@ -17,6 +26,8 @@
   <iframe id="drivePlayer" title="Vídeo de formación: Alcohol" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-forms allow-presentation" referrerpolicy="strict-origin-when-cross-origin"></iframe>
   <div id="driveCover" class="drive-cover" aria-hidden="true"></div>
   <iframe id="interactiveFrame" title="Simulador interactivo" sandbox="allow-scripts" allow="autoplay; fullscreen" allowfullscreen referrerpolicy="no-referrer" hidden></iframe>
+  <div id="pdfProtectedView" hidden><div id="pdfProtectedControls"><button id="pdfPrev" type="button">Anterior</button><span id="pdfPageStatus">Página 1</span><button id="pdfNext" type="button">Siguiente</button></div><div id="pdfProtectedPage"><canvas id="pdfProtectedCanvas" aria-label="PDF personalizado"></canvas></div></div>
+  <div id="outerWatermark" class="cap-wm-surface" aria-hidden="true"></div>
   <div id="interactiveStatus" class="interactive-status" role="status" hidden></div>
  </div>
 </section>
@@ -27,9 +38,9 @@
 // La ruta es fija: no depende del nombre del repositorio de GitHub Pages.
 const CONFIG = Object.freeze({"url":"https://rebuwrgxdnzqyafysrke.supabase.co","key":"sb_publishable_khWw6EYu7A38fknUZS7MNw_G1xNRtCj","bucket":"material online","contentPath":"online/index.html"});
 const $=id=>document.getElementById(id);
-let client=null, controller=null, generation=0, busy=false, verifiedUserId=null, playerRequest=0, interactiveAbort=null;
+let client=null, controller=null, generation=0, busy=false, verifiedUserId=null, verifiedUserEmail=null, playerRequest=0, interactiveAbort=null;
 function lock(message=''){
- generation++;capPendingReports.clear();verifiedUserId=null;closeDrivePlayer();controller?.abort();controller=null;
+ generation++;capPendingReports.clear();verifiedUserId=null;verifiedUserEmail=null;fillOuterWatermark();closeDrivePlayer();controller?.abort();controller=null;
  $('viewer').removeAttribute('srcdoc');$('portal').hidden=true;$('login').hidden=false;
  $('status').textContent=message;
 }
@@ -56,7 +67,7 @@ async function load(){
   const html=await data.text();
   if(current!==generation)return;
   if(!html.trim())throw new Error('El archivo de material está vacío.');
-  verifiedUserId=userData.user.id;$('viewer').srcdoc=prepareCapMaterial(html);$('login').hidden=true;$('portal').hidden=false;$('status').textContent='';
+  verifiedUserId=userData.user.id;verifiedUserEmail=String(userData.user.email||userData.user.id);fillOuterWatermark();$('viewer').srcdoc=prepareCapMaterial(html);$('login').hidden=true;$('portal').hidden=false;$('status').textContent='';
  }catch(error){if(current===generation)lock(error.message||'No se pudo abrir el material privado.');}
 }
 async function init(){
@@ -93,7 +104,7 @@ async function init(){
 // El iframe privado permanece aislado. Solo puede solicitar un ID de vídeo de Drive;
 // no puede inyectar una URL arbitraria ni enviar instrucciones al reproductor.
 function closeDrivePlayer(){
- playerRequest++;interactiveAbort?.abort();interactiveAbort=null;
+ playerRequest++;interactiveAbort?.abort();interactiveAbort=null;closeProtectedPDF();
  const overlay=$('driveOverlay');$('drivePlayer').removeAttribute('src');
  $('interactiveFrame').removeAttribute('srcdoc');$('interactiveFrame').removeAttribute('src');$('interactiveFrame').hidden=true;
  $('interactiveStatus').hidden=true;$('interactiveStatus').textContent='';
@@ -209,12 +220,82 @@ async function openInteractive(fileId,fileType,title){
  }finally{if(req===playerRequest)interactiveAbort=null;}
 }
 
+
+let protectedPdf=null, protectedPdfTask=null, protectedPdfRender=null, protectedPdfPage=1, pdfRenderGeneration=0;
+function fillOuterWatermark(){
+ const host=$('outerWatermark');host.replaceChildren();
+ if(!verifiedUserEmail)return;
+ for(let i=0;i<6;i++){const node=document.createElement('span');node.textContent=verifiedUserEmail+' · Formación del Transporte';host.append(node);}
+}
+function closeProtectedPDF(){
+ pdfRenderGeneration++;
+ if(protectedPdfRender){try{protectedPdfRender.cancel();}catch{}protectedPdfRender=null;}
+ if(protectedPdfTask){try{Promise.resolve(protectedPdfTask.destroy()).catch(()=>{});}catch{}protectedPdfTask=null;}
+ protectedPdf=null;const c=$('pdfProtectedCanvas');c.width=1;c.height=1;
+ $('pdfProtectedView').hidden=true;
+}
+async function renderProtectedPage(number){
+ const doc=protectedPdf;if(!doc||number<1||number>doc.numPages)return;
+ const renderId=++pdfRenderGeneration;
+ if(protectedPdfRender){try{protectedPdfRender.cancel();await protectedPdfRender.promise.catch(()=>{});}catch{}protectedPdfRender=null;}
+ if(renderId!==pdfRenderGeneration)return;
+ try{
+  const page=await doc.getPage(number);if(renderId!==pdfRenderGeneration||doc!==protectedPdf)return;
+  const canvas=$('pdfProtectedCanvas'),box=$('pdfProtectedPage');
+  const natural=page.getViewport({scale:1});const scale=Math.min(2.4,Math.max(.5,(Math.max(260,box.clientWidth-26)/natural.width)*Math.min(1.7,window.devicePixelRatio||1)));
+  const vp=page.getViewport({scale});canvas.width=Math.ceil(vp.width);canvas.height=Math.ceil(vp.height);
+  protectedPdfRender=page.render({canvasContext:canvas.getContext('2d',{alpha:false}),viewport:vp});
+  await protectedPdfRender.promise;
+  if(renderId!==pdfRenderGeneration||doc!==protectedPdf)return;
+  protectedPdfPage=number;$('pdfPageStatus').textContent='Página '+number+' / '+doc.numPages;
+  $('pdfPrev').disabled=number===1;$('pdfNext').disabled=number===doc.numPages;box.scrollTop=0;
+ }catch(error){if(renderId===pdfRenderGeneration&&doc===protectedPdf){$('interactiveStatus').textContent='No se pudo representar esta página.';$('interactiveStatus').hidden=false;}}
+}
+$('pdfPrev').onclick=()=>renderProtectedPage(protectedPdfPage-1);
+$('pdfNext').onclick=()=>renderProtectedPage(protectedPdfPage+1);
+async function openProtectedPDF(fileId,title){
+ if(!client||!verifiedUserId||$('portal').hidden||!/^[-_A-Za-z0-9]{10,100}$/.test(fileId))return;
+ closeDrivePlayer();
+ const req=++playerRequest,current=generation,uid=verifiedUserId;
+ interactiveAbort=new AbortController();const signal=interactiveAbort.signal;
+ const overlay=$('driveOverlay'),notice=$('interactiveStatus');
+ $('driveTitle').textContent=safeTitle(title);$('drivePlayer').hidden=true;$('driveCover').hidden=true;
+ $('interactiveFrame').hidden=true;notice.textContent='Generando PDF individualizado…';notice.hidden=false;
+ $('portal').inert=true;overlay.hidden=false;$('driveClose').focus();
+ try{
+  const {data,error}=await client.auth.getUser();
+  if(req!==playerRequest||current!==generation||signal.aborted)return;
+  if(error||data?.user?.id!==uid){lock('Tu sesión ha caducado.');return;}
+  const {data:sessionData}=await client.auth.getSession();const session=sessionData?.session;
+  if(!session?.access_token||session.user?.id!==uid)throw new Error('Tu sesión ha caducado.');
+  const response=await fetch(CONFIG.url+'/functions/v1/online-pdf-protegido',{
+   method:'POST',headers:{Authorization:'Bearer '+session.access_token,apikey:CONFIG.key,'Content-Type':'application/json'},
+   body:JSON.stringify({fileId}),signal,cache:'no-store',redirect:'error'
+  });
+  if(!response.ok){let detail;try{detail=await response.json();}catch{}throw new Error(detail?.message||'No se pudo visualizar el PDF protegido (HTTP '+response.status+').');}
+  if(!response.headers.get('content-type')?.includes('application/pdf'))throw new Error('La función no devolvió un PDF.');
+  const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.length===0||bytes.length>25*1024*1024)throw new Error('PDF fuera del límite del visor.');
+  if(req!==playerRequest||current!==generation||signal.aborted)return;
+  // PDF.js canvas, sin barra de descarga/impresión del navegador; dependencia cargada solamente al abrir PDF protegido.
+  const pdfjs=await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.min.mjs');
+  if(req!==playerRequest||current!==generation||signal.aborted)return;
+  pdfjs.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.worker.min.mjs';
+  const task=pdfjs.getDocument({data:bytes,isEvalSupported:false,enableXfa:false,disableFontFace:false,cMapUrl:'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/cmaps/',cMapPacked:true,standardFontDataUrl:'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/standard_fonts/'});
+  protectedPdfTask=task;const doc=await task.promise;
+  if(req!==playerRequest||current!==generation||signal.aborted){await task.destroy().catch(()=>{});return;}
+  protectedPdf=doc;protectedPdfPage=1;$('pdfProtectedView').hidden=false;notice.hidden=true;await renderProtectedPage(1);
+ }catch(error){if(req===playerRequest&&current===generation&&!signal.aborted){notice.textContent=String(error?.message||'No se pudo visualizar el PDF protegido.').slice(0,240);notice.hidden=false;}}
+ finally{if(req===playerRequest)interactiveAbort=null;}
+}
+
 window.addEventListener('message',event=>{
  if(event.source!==$('viewer').contentWindow||event.origin!=='null'||$('portal').hidden||!verifiedUserId)return;
  const msg=event.data;
  if(!msg||typeof msg!=='object')return;
  if(msg.type==='cap:open-drive-video'&&typeof msg.videoId==='string'&&/^[-_A-Za-z0-9]{10,100}$/.test(msg.videoId)){
   openDrivePlayer(msg.videoId,msg.videoTitle);
+ }else if(msg.type==='cap:open-protected-pdf'&&typeof msg.fileId==='string'&&/^[-_A-Za-z0-9]{10,100}$/.test(msg.fileId)){
+  openProtectedPDF(msg.fileId,msg.title);
  }else if(msg.type==='cap:open-drive-interactive'&&typeof msg.fileId==='string'&&/^[-_A-Za-z0-9]{10,100}$/.test(msg.fileId)&&['html','swf'].includes(msg.fileType)){
   openInteractive(msg.fileId,msg.fileType,msg.title);
  }
@@ -228,17 +309,48 @@ const CAP_BRIDGE="let capSimPending=null;\nwindow.addEventListener('message',eve
 const capReportPath='online/index.html';
 const contentPath=CONFIG.contentPath;
 const capPendingReports=new Set();
+const CHILD_WM_CSS="\n.cap-identity-wm{position:fixed;inset:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:space-around;justify-items:center;gap:12px;pointer-events:none;overflow:hidden;z-index:2147483640!important;contain:strict}\n.cap-identity-wm span{font:700 clamp(11px,1.7vw,21px)/1.2 system-ui,sans-serif!important;transform:rotate(-23deg);color:rgba(46,80,96,.31)!important;text-shadow:0 0 2px rgba(255,255,255,.8);max-width:94%;overflow-wrap:anywhere;text-align:center;user-select:none}\n";
+const PDF_ROUTE_PATCH="\n// CAP_PDF_PROTEGIDO_V1\nfunction capProtectedDriveId(raw){\n try{const u=new URL(materialLinkText(raw));if(u.protocol!=='https:'||u.hostname!=='drive.google.com'||u.searchParams.get('cap_pdf_protegido')!=='1')return null;\n const id=u.pathname.match(/^\\/file\\/d\\/([^/]+)/)?.[1]||(/^\\/(?:open|uc)\\/?$/.test(u.pathname)?u.searchParams.get('id'):null);\n return id&&/^[-_A-Za-z0-9]{10,100}$/.test(id)?id:null;\n }catch{return null;}\n}\nfunction capRouteProtectedPdf(item){\n const id=capProtectedDriveId(item?.enlace);if(!id)return false;\n const title=String(item.titulo||'PDF protegido').trim().slice(0,100);\n if(window.parent===window){alert('Este PDF se visualiza con la marca individual desde el acceso de alumnos de Formación del Transporte.');return true;}\n window.parent.postMessage({type:'cap:open-protected-pdf',fileId:id,title},'*');return true;\n}\n\nfunction openPlayer(video,button){\n if(capRouteProtectedPdf(video))return;";
 function prepareCapMaterial(html){
  if(contentPath!==capReportPath)return html;
  const doc=new DOMParser().parseFromString(html,'text/html');
+ // Solo consulta: ni exportadores del profesor ni PDF local en el archivo servido al alumno.
+ doc.getElementById('capReportScript')?.remove();
+ doc.querySelectorAll('[data-professor]').forEach(n=>n.remove());
+ for(const fr of doc.querySelectorAll('iframe[sandbox]')){
+  for(const permiso of ['allow-downloads','allow-popups','allow-popups-to-escape-sandbox','allow-top-navigation','allow-top-navigation-by-user-activation'])fr.sandbox.remove(permiso);
+ }
+ const protectedStyle=doc.createElement('style');protectedStyle.textContent='#openSharedOneDrive,#welcomeShared,#welcomeControls,a[download]{display:none!important} img{-webkit-user-drag:none}@media print{body{display:none!important}}';doc.head.append(protectedStyle);
+ doc.querySelectorAll('video').forEach(v=>{v.setAttribute('controlslist','nodownload nofullscreen');v.setAttribute('disablepictureinpicture','');});
+ const protectedScript=doc.createElement('script');protectedScript.textContent="document.addEventListener('contextmenu',e=>{if(e.target instanceof Element&&e.target.closest('img,video,#videoViewer,#welcomeMedia,#welcomePhotoStage'))e.preventDefault();});document.addEventListener('dragstart',e=>{if(e.target instanceof Element&&e.target.closest('img,video'))e.preventDefault();});";
+ doc.body.append(protectedScript);
+
+ const wmStyle=doc.createElement('style');wmStyle.textContent=CHILD_WM_CSS;doc.head.append(wmStyle);
+ const wm=doc.createElement('div');wm.className='cap-identity-wm';wm.setAttribute('aria-hidden','true');
+ for(let i=0;i<6;i++){const span=doc.createElement('span');span.textContent=(verifiedUserEmail||verifiedUserId)+' · Formación del Transporte';wm.append(span);}
+ doc.body.append(wm);
+ const wmScript=doc.createElement('script');
+ wmScript.textContent="document.addEventListener('fullscreenchange',()=>{const mark=document.querySelector('.cap-identity-wm');const root=document.fullscreenElement;if(mark){if(root&&!(root instanceof HTMLIFrameElement)&&!(root instanceof HTMLVideoElement))root.append(mark);else document.body.append(mark);}});";
+ doc.body.append(wmScript);
+ const quiz=doc.getElementById('quizTemplate');
+ if(quiz&&!quiz.textContent.includes('cap-identity-wm')){
+  try{
+   const fragment=JSON.parse(quiz.textContent), markup=wm.outerHTML, style='<style>'+CHILD_WM_CSS+'</style>';
+   if(typeof fragment==='string'&&/<\/head>/i.test(fragment)&&/<\/body>/i.test(fragment)){
+    quiz.textContent=JSON.stringify(fragment.replace(/<\/head>/i,style+'</head>').replace(/<body(?:\s[^>]*)?>/i,m=>m+markup)).replace(/</g,'\\u003c');
+    wmStyle.textContent+='body:has(#testViewer:not([hidden])) .cap-identity-wm{display:none!important}';
+   }
+  }catch{}
+ }
+
  const catalog=doc.getElementById('catalogScript');
- if(!catalog||!doc.getElementById('quizTemplate')||!doc.getElementById('menuConfig'))return html;
- const source=catalog.textContent;
- const downloadScript=doc.getElementById('capReportScript');
- if(downloadScript)downloadScript.textContent=downloadScript.textContent.replace('PDF preparado en este dispositivo. No se ha enviado por correo.','PDF preparado en este dispositivo.');
+ if(!catalog||!doc.getElementById('quizTemplate')||!doc.getElementById('menuConfig'))return '<!doctype html>\n'+doc.documentElement.outerHTML;
+ let source=catalog.textContent;
+ if(!source.includes('CAP_PDF_PROTEGIDO_V1')&&source.includes('function openPlayer(video,button){'))source=source.replace('function openPlayer(video,button){',()=>PDF_ROUTE_PATCH);
+ catalog.textContent=source;
 
  const anchor=' return fragment;\n}';
- if(source.split(anchor).length!==2||!source.includes('function buildQuiz(topic,bank)'))return html;
+ if(source.split(anchor).length!==2||!source.includes('function buildQuiz(topic,bank)'))return '<!doctype html>\n'+doc.documentElement.outerHTML;
  catalog.textContent=source.replace(anchor,()=>CAP_INSERT+anchor);
  const report=doc.createElement('script');report.type='application/json';report.id='capSimReport';report.textContent=JSON.stringify(CAP_QUIZ).replace(/</g,'\\u003c');
  const bridge=doc.createElement('script');bridge.textContent=CAP_BRIDGE;
