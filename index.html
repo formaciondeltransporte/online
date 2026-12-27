@@ -325,23 +325,15 @@ function prepareCapMaterial(html){
  const protectedScript=doc.createElement('script');protectedScript.textContent="document.addEventListener('contextmenu',e=>{if(e.target instanceof Element&&e.target.closest('img,video,#videoViewer,#welcomeMedia,#welcomePhotoStage'))e.preventDefault();});document.addEventListener('dragstart',e=>{if(e.target instanceof Element&&e.target.closest('img,video'))e.preventDefault();});";
  doc.body.append(protectedScript);
 
- const wmStyle=doc.createElement('style');wmStyle.textContent=CHILD_WM_CSS;doc.head.append(wmStyle);
+ const wmStyle=doc.createElement('style');wmStyle.textContent=CHILD_WM_CSS+'body:not(:has(#viewer:not([hidden]))) .cap-identity-wm{display:none!important}';doc.head.append(wmStyle);
  const wm=doc.createElement('div');wm.className='cap-identity-wm';wm.setAttribute('aria-hidden','true');
  for(let i=0;i<6;i++){const span=doc.createElement('span');span.textContent=(verifiedUserEmail||verifiedUserId)+' · Formación del Transporte';wm.append(span);}
  doc.body.append(wm);
  const wmScript=doc.createElement('script');
  wmScript.textContent="document.addEventListener('fullscreenchange',()=>{const mark=document.querySelector('.cap-identity-wm');const root=document.fullscreenElement;if(mark){if(root&&!(root instanceof HTMLIFrameElement)&&!(root instanceof HTMLVideoElement))root.append(mark);else document.body.append(mark);}});";
  doc.body.append(wmScript);
- const quiz=doc.getElementById('quizTemplate');
- if(quiz&&!quiz.textContent.includes('cap-identity-wm')){
-  try{
-   const fragment=JSON.parse(quiz.textContent), markup=wm.outerHTML, style='<style>'+CHILD_WM_CSS+'</style>';
-   if(typeof fragment==='string'&&/<\/head>/i.test(fragment)&&/<\/body>/i.test(fragment)){
-    quiz.textContent=JSON.stringify(fragment.replace(/<\/head>/i,style+'</head>').replace(/<body(?:\s[^>]*)?>/i,m=>m+markup)).replace(/</g,'\\u003c');
-    wmStyle.textContent+='body:has(#testViewer:not([hidden])) .cap-identity-wm{display:none!important}';
-   }
-  }catch{}
- }
+
+ // En los tests no se inserta ninguna marca de agua.
 
  const catalog=doc.getElementById('catalogScript');
  if(!catalog||!doc.getElementById('quizTemplate')||!doc.getElementById('menuConfig'))return '<!doctype html>\n'+doc.documentElement.outerHTML;
