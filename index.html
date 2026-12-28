@@ -10,6 +10,7 @@
 
 .cap-wm-surface{position:absolute;inset:0;pointer-events:none;z-index:8;overflow:hidden;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:space-around;justify-items:center;gap:12px}
 .cap-wm-surface span{font:700 clamp(12px,1.8vw,22px)/1.2 system-ui,sans-serif;transform:rotate(-22deg);color:rgba(34,68,87,.34);text-shadow:0 0 2px rgba(255,255,255,.75);max-width:95%;overflow-wrap:anywhere;text-align:center;user-select:none}
+.cap-wm-surface small{display:block;font-size:.62em;font-weight:650;line-height:1.25}
 #pdfProtectedView{position:absolute;inset:0;display:flex;flex-direction:column;background:#24313a;z-index:4}
 #pdfProtectedControls{display:flex;gap:12px;align-items:center;justify-content:center;padding:8px;color:#fff;background:#172732;flex:0 0 auto;z-index:9}
 #pdfProtectedControls button{width:auto;margin:0;padding:7px 12px}
@@ -27,7 +28,7 @@
   <div id="driveCover" class="drive-cover" aria-hidden="true"></div>
   <iframe id="interactiveFrame" title="Simulador interactivo" sandbox="allow-scripts" allow="autoplay; fullscreen" allowfullscreen referrerpolicy="no-referrer" hidden></iframe>
   <div id="pdfProtectedView" hidden><div id="pdfProtectedControls"><button id="pdfPrev" type="button">Anterior</button><span id="pdfPageStatus">Página 1</span><button id="pdfNext" type="button">Siguiente</button></div><div id="pdfProtectedPage"><canvas id="pdfProtectedCanvas" aria-label="PDF personalizado"></canvas></div></div>
-  <div id="outerWatermark" class="cap-wm-surface" aria-hidden="true"></div>
+  <div id="outerWatermark" class="cap-wm-surface" aria-hidden="true" hidden></div>
   <div id="interactiveStatus" class="interactive-status" role="status" hidden></div>
  </div>
 </section>
@@ -40,7 +41,7 @@ const CONFIG = Object.freeze({"url":"https://rebuwrgxdnzqyafysrke.supabase.co","
 const $=id=>document.getElementById(id);
 let client=null, controller=null, generation=0, busy=false, verifiedUserId=null, verifiedUserEmail=null, playerRequest=0, interactiveAbort=null;
 function lock(message=''){
- generation++;capPendingReports.clear();verifiedUserId=null;verifiedUserEmail=null;fillOuterWatermark();closeDrivePlayer();controller?.abort();controller=null;
+ generation++;capPendingReports.clear();verifiedUserId=null;verifiedUserEmail=null;pendingMaterialMark=false;fillOuterWatermark();closeDrivePlayer();controller?.abort();controller=null;
  $('viewer').removeAttribute('srcdoc');$('portal').hidden=true;$('login').hidden=false;
  $('status').textContent=message;
 }
@@ -104,7 +105,7 @@ async function init(){
 // El iframe privado permanece aislado. Solo puede solicitar un ID de vídeo de Drive;
 // no puede inyectar una URL arbitraria ni enviar instrucciones al reproductor.
 function closeDrivePlayer(){
- playerRequest++;interactiveAbort?.abort();interactiveAbort=null;closeProtectedPDF();
+ playerRequest++;interactiveAbort?.abort();interactiveAbort=null;closeProtectedPDF();$('outerWatermark').hidden=true;
  const overlay=$('driveOverlay');$('drivePlayer').removeAttribute('src');
  $('interactiveFrame').removeAttribute('srcdoc');$('interactiveFrame').removeAttribute('src');$('interactiveFrame').hidden=true;
  $('interactiveStatus').hidden=true;$('interactiveStatus').textContent='';
@@ -112,9 +113,9 @@ function closeDrivePlayer(){
  if(document.fullscreenElement===overlay&&document.exitFullscreen){try{document.exitFullscreen().catch(()=>{});}catch(_){}}
  overlay.hidden=true;$('portal').inert=false;
 }
-async function openDrivePlayer(videoId,videoTitle){
+async function openDrivePlayer(videoId,videoTitle,watermark=false){
  if(!client||!verifiedUserId||$('portal').hidden||!/^[-_A-Za-z0-9]{10,100}$/.test(videoId))return;
- closeDrivePlayer();const req=++playerRequest, current=generation, uid=verifiedUserId;
+ closeDrivePlayer();$('outerWatermark').hidden=watermark!==true;const req=++playerRequest, current=generation, uid=verifiedUserId;
  try{
   const {data,error}=await client.auth.getUser();
   if(req!==playerRequest||current!==generation||$('portal').hidden)return;
@@ -194,9 +195,9 @@ async function loadInteractiveBytes(fileId,fileType,signal){
  if(!bytes.length||bytes.length>INTERACTIVE_LIMIT)throw new Error('El tamaño del archivo no es válido (máximo 50 MiB).');
  return bytes;
 }
-async function openInteractive(fileId,fileType,title){
+async function openInteractive(fileId,fileType,title,watermark=false){
  if(!client||!verifiedUserId||$('portal').hidden||!/^[-_A-Za-z0-9]{10,100}$/.test(fileId)||!['html','swf'].includes(fileType))return;
- closeDrivePlayer();
+ closeDrivePlayer();$('outerWatermark').hidden=watermark!==true;
  const req=++playerRequest,current=generation,uid=verifiedUserId;
  interactiveAbort=new AbortController();
  const signal=interactiveAbort.signal;
@@ -225,7 +226,7 @@ let protectedPdf=null, protectedPdfTask=null, protectedPdfRender=null, protected
 function fillOuterWatermark(){
  const host=$('outerWatermark');host.replaceChildren();
  if(!verifiedUserEmail)return;
- for(let i=0;i<6;i++){const node=document.createElement('span');node.textContent=verifiedUserEmail+' · Formación del Transporte';host.append(node);}
+ for(let i=0;i<6;i++){const node=document.createElement('span');node.textContent='Alumno: '+verifiedUserEmail;const owner=document.createElement('small');owner.textContent='Formación del Transporte · David Gómez González';const contact=document.createElement('small');contact.textContent='formaciondeltransporte@gmail.com';node.append(owner,contact);host.append(node);}
 }
 function closeProtectedPDF(){
  pdfRenderGeneration++;
@@ -288,16 +289,19 @@ async function openProtectedPDF(fileId,title){
  finally{if(req===playerRequest)interactiveAbort=null;}
 }
 
+let pendingMaterialMark=false;
 window.addEventListener('message',event=>{
  if(event.source!==$('viewer').contentWindow||event.origin!=='null'||$('portal').hidden||!verifiedUserId)return;
  const msg=event.data;
  if(!msg||typeof msg!=='object')return;
+ if(msg.type==='cap:material-watermark'){pendingMaterialMark=msg.enabled===true;return;}
+ const requestedMark=pendingMaterialMark;pendingMaterialMark=false;
  if(msg.type==='cap:open-drive-video'&&typeof msg.videoId==='string'&&/^[-_A-Za-z0-9]{10,100}$/.test(msg.videoId)){
-  openDrivePlayer(msg.videoId,msg.videoTitle);
+  openDrivePlayer(msg.videoId,msg.videoTitle,requestedMark);
  }else if(msg.type==='cap:open-protected-pdf'&&typeof msg.fileId==='string'&&/^[-_A-Za-z0-9]{10,100}$/.test(msg.fileId)){
   openProtectedPDF(msg.fileId,msg.title);
  }else if(msg.type==='cap:open-drive-interactive'&&typeof msg.fileId==='string'&&/^[-_A-Za-z0-9]{10,100}$/.test(msg.fileId)&&['html','swf'].includes(msg.fileType)){
-  openInteractive(msg.fileId,msg.fileType,msg.title);
+  openInteractive(msg.fileId,msg.fileType,msg.title,requestedMark);
  }
 });
 $('driveClose').addEventListener('click',()=>{closeDrivePlayer();$('viewer').focus();});
@@ -309,8 +313,10 @@ const CAP_BRIDGE="let capSimPending=null;\nwindow.addEventListener('message',eve
 const capReportPath='online/index.html';
 const contentPath=CONFIG.contentPath;
 const capPendingReports=new Set();
-const CHILD_WM_CSS="\n.cap-identity-wm{position:fixed;inset:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:space-around;justify-items:center;gap:12px;pointer-events:none;overflow:hidden;z-index:2147483640!important;contain:strict}\n.cap-identity-wm span{font:700 clamp(11px,1.7vw,21px)/1.2 system-ui,sans-serif!important;transform:rotate(-23deg);color:rgba(46,80,96,.31)!important;text-shadow:0 0 2px rgba(255,255,255,.8);max-width:94%;overflow-wrap:anywhere;text-align:center;user-select:none}\n";
+const CHILD_WM_CSS="\n.cap-identity-wm{position:fixed;inset:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:space-around;justify-items:center;gap:12px;pointer-events:none;overflow:hidden;z-index:2147483640!important;contain:strict}\n.cap-identity-wm span{font:700 clamp(11px,1.7vw,21px)/1.2 system-ui,sans-serif!important;transform:rotate(-23deg);color:rgba(46,80,96,.31)!important;text-shadow:0 0 2px rgba(255,255,255,.8);max-width:94%;overflow-wrap:anywhere;text-align:center;user-select:none}\n.cap-identity-wm small{display:block;font-size:.62em!important;font-weight:650;line-height:1.25}\n";
 const PDF_ROUTE_PATCH="\n// CAP_PDF_PROTEGIDO_V1\nfunction capProtectedDriveId(raw){\n try{const u=new URL(materialLinkText(raw));if(u.protocol!=='https:'||u.hostname!=='drive.google.com'||u.searchParams.get('cap_pdf_protegido')!=='1')return null;\n const id=u.pathname.match(/^\\/file\\/d\\/([^/]+)/)?.[1]||(/^\\/(?:open|uc)\\/?$/.test(u.pathname)?u.searchParams.get('id'):null);\n return id&&/^[-_A-Za-z0-9]{10,100}$/.test(id)?id:null;\n }catch{return null;}\n}\nfunction capRouteProtectedPdf(item){\n const id=capProtectedDriveId(item?.enlace);if(!id)return false;\n const title=String(item.titulo||'PDF protegido').trim().slice(0,100);\n if(window.parent===window){alert('Este PDF se visualiza con la marca individual desde el acceso de alumnos de Formación del Transporte.');return true;}\n window.parent.postMessage({type:'cap:open-protected-pdf',fileId:id,title},'*');return true;\n}\n\nfunction openPlayer(video,button){\n if(capRouteProtectedPdf(video))return;";
+const OPTIONAL_WM_PATCH="\n// CAP_WATERMARK_OPTION_V2\nfunction capSetMaterialWatermark(item){\n const enabled=item?.marcaAgua===true;\n const mark=document.querySelector('.cap-identity-wm');if(mark)mark.dataset.enabled=enabled?'1':'0';\n if(window.parent!==window)window.parent.postMessage({type:'cap:material-watermark',enabled},'*');\n}\nfunction openPlayer(video,button){\n capSetMaterialWatermark(video);";
+const CAP_REVIEW_INSERT="\n if(topic.examMode&&topic.reviewWatermark===true&&menu.some(m=>m.id==='simulacros'&&!m.hiddenFromMenu&&m.groups.some(g=>g.topics.some(t=>t.key===topic.key||(t.testSections||[]).some(x=>x.key===topic.key))))){\n  const reviewMark=JSON.parse(document.getElementById('capReviewMark').textContent);\n  fragment=fragment.replace(/<body(?:\\s[^>]*)?>/i,m=>m+reviewMark);\n }\n";
 function prepareCapMaterial(html){
  if(contentPath!==capReportPath)return html;
  const doc=new DOMParser().parseFromString(html,'text/html');
@@ -325,9 +331,9 @@ function prepareCapMaterial(html){
  const protectedScript=doc.createElement('script');protectedScript.textContent="document.addEventListener('contextmenu',e=>{if(e.target instanceof Element&&e.target.closest('img,video,#videoViewer,#welcomeMedia,#welcomePhotoStage'))e.preventDefault();});document.addEventListener('dragstart',e=>{if(e.target instanceof Element&&e.target.closest('img,video'))e.preventDefault();});";
  doc.body.append(protectedScript);
 
- const wmStyle=doc.createElement('style');wmStyle.textContent=CHILD_WM_CSS+'body:not(:has(#viewer:not([hidden]))) .cap-identity-wm{display:none!important}';doc.head.append(wmStyle);
- const wm=doc.createElement('div');wm.className='cap-identity-wm';wm.setAttribute('aria-hidden','true');
- for(let i=0;i<6;i++){const span=doc.createElement('span');span.textContent=(verifiedUserEmail||verifiedUserId)+' · Formación del Transporte';wm.append(span);}
+ const wmStyle=doc.createElement('style');wmStyle.textContent=CHILD_WM_CSS+'body:not(:has(#viewer:not([hidden]))) .cap-identity-wm,.cap-identity-wm:not([data-enabled="1"]){display:none!important}';doc.head.append(wmStyle);
+ const wm=doc.createElement('div');wm.className='cap-identity-wm';wm.dataset.enabled='0';wm.setAttribute('aria-hidden','true');
+ for(let i=0;i<6;i++){const span=doc.createElement('span');span.textContent='Alumno: '+(verifiedUserEmail||verifiedUserId);const owner=doc.createElement('small');owner.textContent='Formación del Transporte · David Gómez González';const contact=doc.createElement('small');contact.textContent='formaciondeltransporte@gmail.com';span.append(owner,contact);wm.append(span);}
  doc.body.append(wm);
  const wmScript=doc.createElement('script');
  wmScript.textContent="document.addEventListener('fullscreenchange',()=>{const mark=document.querySelector('.cap-identity-wm');const root=document.fullscreenElement;if(mark){if(root&&!(root instanceof HTMLIFrameElement)&&!(root instanceof HTMLVideoElement))root.append(mark);else document.body.append(mark);}});";
@@ -339,11 +345,16 @@ function prepareCapMaterial(html){
  if(!catalog||!doc.getElementById('quizTemplate')||!doc.getElementById('menuConfig'))return '<!doctype html>\n'+doc.documentElement.outerHTML;
  let source=catalog.textContent;
  if(!source.includes('CAP_PDF_PROTEGIDO_V1')&&source.includes('function openPlayer(video,button){'))source=source.replace('function openPlayer(video,button){',()=>PDF_ROUTE_PATCH);
+ if(!source.includes('CAP_WATERMARK_OPTION_V2')&&source.includes('function openPlayer(video,button){'))source=source.replace('function openPlayer(video,button){',()=>OPTIONAL_WM_PATCH);
+ if(!source.includes('reviewWatermark:section.reviewWatermark===true')&&source.includes('examCount:section.examCount,blockSize:quizBlockSize(section.blockSize)'))source=source.replace('examCount:section.examCount,blockSize:quizBlockSize(section.blockSize)','examCount:section.examCount,reviewWatermark:section.reviewWatermark===true,blockSize:quizBlockSize(section.blockSize)');
  catalog.textContent=source;
 
  const anchor=' return fragment;\n}';
  if(source.split(anchor).length!==2||!source.includes('function buildQuiz(topic,bank)'))return '<!doctype html>\n'+doc.documentElement.outerHTML;
- catalog.textContent=source.replace(anchor,()=>CAP_INSERT+anchor);
+ catalog.textContent=source.replace(anchor,()=>CAP_INSERT+CAP_REVIEW_INSERT+anchor);
+ const reviewMark=wm.cloneNode(true);reviewMark.className='cap-review-wm';reviewMark.removeAttribute('data-enabled');
+ const reviewCss=CHILD_WM_CSS.replaceAll('cap-identity-wm','cap-review-wm')+'.cap-review-wm{display:none!important}body:has(#results:not([hidden])):has(#review .bad) .cap-review-wm{display:grid!important}';
+ const reviewConfig=doc.createElement('script');reviewConfig.type='application/json';reviewConfig.id='capReviewMark';reviewConfig.textContent=JSON.stringify('<style>'+reviewCss+'</style>'+reviewMark.outerHTML).replace(/</g,'\\u003c');catalog.before(reviewConfig);
  const report=doc.createElement('script');report.type='application/json';report.id='capSimReport';report.textContent=JSON.stringify(CAP_QUIZ).replace(/</g,'\\u003c');
  const bridge=doc.createElement('script');bridge.textContent=CAP_BRIDGE;
  catalog.before(report,bridge);
