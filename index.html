@@ -17,6 +17,11 @@
 #pdfProtectedPage{min-height:0;flex:1;overflow:auto;text-align:center;padding:12px}
 #pdfProtectedCanvas{max-width:100%;height:auto;background:white;box-shadow:0 3px 15px #0006}
 .drive-surface:has(#pdfProtectedView:not([hidden])) #outerWatermark{display:none}
+#videoProtectedView{position:absolute;inset:0;display:flex;flex-direction:column;background:#000;z-index:4}
+#videoProtectedMedia{flex:1;min-height:0;width:100%;object-fit:contain;pointer-events:none}
+#videoProtectedControls{display:flex;align-items:center;gap:12px;padding:8px 12px;color:#fff;background:#172732;flex:0 0 auto;z-index:9}
+#videoProtectedControls button{width:auto;margin:0;padding:7px 12px}#videoProtectedSeek{flex:1;min-width:50px;margin:0;padding:0}
+.drive-surface:has(#videoProtectedView:not([hidden])) #outerWatermark{inset:0 0 42px;z-index:8}
 </style></head><body>
 <main id="login"><section class="card"><small>FORMACIÓN DEL TRANSPORTE</small><h1 id="courseTitle">Material online</h1><p>Área privada de alumnos. Accede con tu correo y contraseña.</p><form id="form"><label for="email">Correo electrónico</label><input id="email" type="email" autocomplete="username" required><label for="password">Contraseña</label><input id="password" type="password" autocomplete="current-password" required><button id="submit" type="submit" disabled>Iniciar sesión</button></form><p id="status" role="status" aria-live="polite">Comprobando configuración…</p><footer>Área privada de formación</footer></section></main>
 <section id="portal" hidden><nav><strong id="courseNav">Material online</strong><button id="logout">Cerrar sesión</button></nav><iframe id="viewer" allowfullscreen title="Material online de Formación del Transporte" sandbox="allow-scripts allow-forms allow-modals"></iframe></section>
@@ -28,6 +33,7 @@
   <div id="driveCover" class="drive-cover" aria-hidden="true"></div>
   <iframe id="interactiveFrame" title="Simulador interactivo" sandbox="allow-scripts" allow="autoplay; fullscreen" allowfullscreen referrerpolicy="no-referrer" hidden></iframe>
   <div id="pdfProtectedView" hidden><div id="pdfProtectedControls"><button id="pdfPrev" type="button">Anterior</button><span id="pdfPageStatus">Página 1</span><button id="pdfNext" type="button">Siguiente</button></div><div id="pdfProtectedPage"><canvas id="pdfProtectedCanvas" aria-label="PDF personalizado"></canvas></div></div>
+  <div id="videoProtectedView" hidden><video id="videoProtectedMedia" playsinline preload="metadata" disablepictureinpicture disableremoteplayback controlslist="nodownload nofullscreen noremoteplayback"></video><div id="videoProtectedControls"><button id="videoProtectedPlay" type="button">Reproducir</button><input id="videoProtectedSeek" type="range" min="0" max="1000" value="0" aria-label="Posición"><span id="videoProtectedTime">0:00 / 0:00</span><button id="videoProtectedSound" type="button">Silenciar</button><button id="videoProtectedFull" type="button">Pantalla completa</button></div></div>
   <div id="outerWatermark" class="cap-wm-surface" aria-hidden="true" hidden></div>
   <div id="interactiveStatus" class="interactive-status" role="status" hidden></div>
  </div>
@@ -105,7 +111,7 @@ async function init(){
 // El iframe privado permanece aislado. Solo puede solicitar un ID de vídeo de Drive;
 // no puede inyectar una URL arbitraria ni enviar instrucciones al reproductor.
 function closeDrivePlayer(){
- playerRequest++;interactiveAbort?.abort();interactiveAbort=null;closeProtectedPDF();$('outerWatermark').hidden=true;
+ playerRequest++;interactiveAbort?.abort();interactiveAbort=null;closeProtectedPDF();closeProtectedVideo();$('outerWatermark').hidden=true;
  const overlay=$('driveOverlay');$('drivePlayer').removeAttribute('src');
  $('interactiveFrame').removeAttribute('srcdoc');$('interactiveFrame').removeAttribute('src');$('interactiveFrame').hidden=true;
  $('interactiveStatus').hidden=true;$('interactiveStatus').textContent='';
@@ -289,6 +295,50 @@ async function openProtectedPDF(fileId,title){
  finally{if(req===playerRequest)interactiveAbort=null;}
 }
 
+
+let protectedVideoUrl=null;
+const protectedVideo=$('videoProtectedMedia');
+function closeProtectedVideo(){
+ protectedVideo.pause();protectedVideo.removeAttribute('src');protectedVideo.load();
+ if(protectedVideoUrl){URL.revokeObjectURL(protectedVideoUrl);protectedVideoUrl=null;}
+ $('videoProtectedView').hidden=true;
+}
+function videoTime(s){return Number.isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'0:00';}
+function syncVideoControls(){
+ $('videoProtectedTime').textContent=videoTime(protectedVideo.currentTime)+' / '+videoTime(protectedVideo.duration);
+ $('videoProtectedSeek').value=Number.isFinite(protectedVideo.duration)&&protectedVideo.duration>0?Math.round(protectedVideo.currentTime/protectedVideo.duration*1000):0;
+ $('videoProtectedPlay').textContent=protectedVideo.paused?'Reproducir':'Pausar';
+}
+for(const type of ['loadedmetadata','timeupdate','play','pause','ended'])protectedVideo.addEventListener(type,syncVideoControls);
+$('videoProtectedPlay').onclick=()=>protectedVideo.paused?protectedVideo.play().catch(()=>{$('interactiveStatus').textContent='No se pudo reproducir el MP4. Comprueba el formato H.264.';$('interactiveStatus').hidden=false;}):protectedVideo.pause();
+$('videoProtectedSeek').oninput=()=>{if(Number.isFinite(protectedVideo.duration))protectedVideo.currentTime=protectedVideo.duration*Number($('videoProtectedSeek').value)/1000;};
+$('videoProtectedSound').onclick=()=>{protectedVideo.muted=!protectedVideo.muted;$('videoProtectedSound').textContent=protectedVideo.muted?'Activar sonido':'Silenciar';};
+$('videoProtectedFull').onclick=async()=>{try{if(document.fullscreenElement===$('driveOverlay'))await document.exitFullscreen();else await $('driveOverlay').requestFullscreen();}catch{}};
+$('videoProtectedView').addEventListener('contextmenu',e=>e.preventDefault());
+protectedVideo.addEventListener('error',()=>{if(protectedVideoUrl){$('interactiveStatus').textContent='El navegador no reconoce el formato de vídeo.';$('interactiveStatus').hidden=false;}});
+async function openProtectedVideo(fileId,title){
+ if(!client||!verifiedUserId||$('portal').hidden||!/^[-_A-Za-z0-9]{10,100}$/.test(fileId))return;
+ closeDrivePlayer();
+ const req=++playerRequest,current=generation,uid=verifiedUserId;
+ interactiveAbort=new AbortController();const signal=interactiveAbort.signal;
+ const notice=$('interactiveStatus');$('driveTitle').textContent=safeTitle(title);$('drivePlayer').hidden=true;$('driveCover').hidden=true;$('interactiveFrame').hidden=true;
+ notice.textContent='Abriendo vídeo privado…';notice.hidden=false;$('portal').inert=true;$('driveOverlay').hidden=false;$('driveClose').focus();
+ try{
+  const {data,error}=await client.auth.getUser();
+  if(req!==playerRequest||current!==generation||signal.aborted)return;
+  if(error||data?.user?.id!==uid){lock('Tu sesión ha caducado.');return;}
+  const {data:sessionData}=await client.auth.getSession();const session=sessionData?.session;
+  if(!session?.access_token||session.user?.id!==uid)throw new Error('Tu sesión ha caducado.');
+  const response=await fetch(CONFIG.url+'/functions/v1/online-video-protegido',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,apikey:CONFIG.key,'Content-Type':'application/json'},body:JSON.stringify({fileId}),signal,cache:'no-store',redirect:'error'});
+  if(!response.ok){const detail=await response.json().catch(()=>null);throw new Error(detail?.message||'No se pudo visualizar el vídeo protegido (HTTP '+response.status+').');}
+  if(!response.headers.get('content-type')?.startsWith('video/mp4'))throw new Error('La función no devolvió un vídeo MP4.');
+  const blob=await response.blob();if(!blob.size||blob.size>32*1024*1024)throw new Error('Vídeo fuera del límite de 32 MiB.');
+  if(req!==playerRequest||current!==generation||signal.aborted)return;
+  protectedVideoUrl=URL.createObjectURL(blob);protectedVideo.src=protectedVideoUrl; $('videoProtectedView').hidden=false;fillOuterWatermark();$('outerWatermark').hidden=false;notice.hidden=true;
+ }catch(error){if(req===playerRequest&&current===generation&&!signal.aborted){notice.textContent=String(error?.message||'No se pudo abrir el vídeo protegido.').slice(0,240);notice.hidden=false;}}
+ finally{if(req===playerRequest)interactiveAbort=null;}
+}
+
 let pendingMaterialMark=false;
 window.addEventListener('message',event=>{
  if(event.source!==$('viewer').contentWindow||event.origin!=='null'||$('portal').hidden||!verifiedUserId)return;
@@ -298,6 +348,8 @@ window.addEventListener('message',event=>{
  const requestedMark=pendingMaterialMark;pendingMaterialMark=false;
  if(msg.type==='cap:open-drive-video'&&typeof msg.videoId==='string'&&/^[-_A-Za-z0-9]{10,100}$/.test(msg.videoId)){
   openDrivePlayer(msg.videoId,msg.videoTitle,requestedMark);
+ }else if(msg.type==='cap:open-protected-video'&&typeof msg.fileId==='string'&&/^[-_A-Za-z0-9]{10,100}$/.test(msg.fileId)){
+  openProtectedVideo(msg.fileId,msg.title);
  }else if(msg.type==='cap:open-protected-pdf'&&typeof msg.fileId==='string'&&/^[-_A-Za-z0-9]{10,100}$/.test(msg.fileId)){
   openProtectedPDF(msg.fileId,msg.title);
  }else if(msg.type==='cap:open-drive-interactive'&&typeof msg.fileId==='string'&&/^[-_A-Za-z0-9]{10,100}$/.test(msg.fileId)&&['html','swf'].includes(msg.fileType)){
