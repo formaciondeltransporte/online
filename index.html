@@ -102,7 +102,7 @@ async function load(){
   const {data:sessionControl,error:controlError}=await client.rpc('cap_session_claim');
   if(current!==generation)return;
   if(controlError||!sessionControl||!['active','bypass','blocked','invalid'].includes(sessionControl.mode))throw new Error('No se pudo comprobar el control de sesión. Inténtalo de nuevo.');
-  if(sessionControl.mode==='blocked')throw new Error('Este correo ya tiene una sesión activa. Cierra la otra sesión o espera a que se libere (hasta 5 minutos desde la última comprobación).');
+  if(sessionControl.mode==='blocked')throw new Error('Este correo ya tiene una sesión activa. Cierra la otra sesión o espera a que se libere (hasta 1 minuto desde la última comprobación).');
   if(sessionControl.mode==='invalid')throw new Error('Tu sesión no es válida. Vuelve a iniciar sesión.');
   capMode=sessionControl.mode;capLastOk=Date.now();
   // Descarga autenticada; se aplican los permisos RLS de Storage.
@@ -112,6 +112,13 @@ async function load(){
   const html=await data.text();
   if(current!==generation)return;
   if(!html.trim())throw new Error('El archivo de material está vacío.');
+  // Si la descarga fue lenta, comprobar que nadie reclamó la sesión entretanto.
+  if(capMode==='active'&&Date.now()-capLastOk>=20000){
+   const {data:lease,error:leaseError}=await client.rpc('cap_session_renew');
+   if(current!==generation)return;
+   if(leaseError||!lease||!['active','bypass'].includes(lease.mode))throw new Error('La sesión ha finalizado o está activa en otro dispositivo. Vuelve a iniciar sesión.');
+   capMode=lease.mode;capLastOk=Date.now();
+  }
   verifiedUserId=userData.user.id;verifiedUserEmail=String(userData.user.email||userData.user.id);fillOuterWatermark();$('viewer').srcdoc=prepareCapMaterial(html);$('login').hidden=true;$('portal').hidden=false;$('status').textContent='';
   $('capUnlock').hidden=String(userData.user.email).toLowerCase()!=='formaciondeltransporte@gmail.com';
   if($('capUnlock').hidden)capStartHeartbeat();
@@ -501,7 +508,7 @@ async function capRejectLogin(message){
 }
 function capStartHeartbeat(){
  if(capTimer!==null)clearInterval(capTimer);
- capTimer=setInterval(()=>capPulse(),60000);
+ capTimer=setInterval(()=>capPulse(),20000);
 }
 async function capPulse(){
  if(!client||!verifiedUserId||$('portal').hidden||!capMode||capPulseRunning||busy)return;
@@ -511,7 +518,7 @@ async function capPulse(){
   if(epoch!==capPulseEpoch||g!==generation)return;
   if(error||!data||!['active','bypass','blocked','invalid'].includes(data.mode)){
    // Tolerancia limitada a fallos momentáneos, sin superar el plazo del servidor.
-   if(capMode==='active'&&Date.now()-capLastOk>=240000)throw new Error('No se pudo renovar tu sesión. Vuelve a entrar.');
+   if(capMode==='active'&&Date.now()-capLastOk>=45000)throw new Error('No se pudo renovar tu sesión. Vuelve a entrar.');
    if(capMode==='bypass'&&Date.now()-capLastOk>=240000)throw new Error('No se pudo comprobar la sesión. Vuelve a entrar.');
    return;
   }
