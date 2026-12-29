@@ -133,7 +133,7 @@ async function init(){
   client.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT')lock('Sesión finalizada.');});
   $('form').addEventListener('submit',async e=>{
    e.preventDefault();if(busy)return;busy=true;$('submit').disabled=true;
-   // Se mantiene la ventana del navegador al iniciar sesion, sin pantalla completa automatica.
+   if(document.fullscreenEnabled&&!document.fullscreenElement){try{document.documentElement.requestFullscreen().catch(()=>{});}catch{}}
    $('status').textContent='Identificando…';
    try{
     const {data,error}=await client.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});
