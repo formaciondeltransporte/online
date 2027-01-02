@@ -105,11 +105,13 @@ async function load(){
   if(sessionControl.mode==='blocked')throw new Error('Este correo ya tiene una sesión activa. Cierra la otra sesión o espera a que se libere (hasta 1 minuto desde la última comprobación).');
   if(sessionControl.mode==='invalid')throw new Error('Tu sesión no es válida. Vuelve a iniciar sesión.');
   capMode=sessionControl.mode;capLastOk=Date.now();
-  // Descarga autenticada; se aplican los permisos RLS de Storage.
-  const {data,error}=await client.storage.from(CONFIG.bucket).download(CONFIG.contentPath,{}, {cache:'no-store',signal:controller.signal});
+  // El servidor entrega exclusivamente el contenido autorizado a la identidad del alumno.
+  const {data:{session}}=await client.auth.getSession();
+  if(!session?.access_token||session.user?.id!==userData.user.id)throw new Error('Tu sesión ha caducado.');
+  const authorized=await fetch(CONFIG.url+'/functions/v1/cap-material-autorizado',{method:'POST',headers:{apikey:CONFIG.key,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:'{}',cache:'no-store',signal:controller.signal});
   if(current!==generation)return;
-  if(error||!data)throw new Error('No se pudo abrir el material privado. Comprueba que existe material online / online / index.html y que tu usuario tiene permiso de lectura.');
-  const html=await data.text();
+  if(!authorized.ok){const detail=await authorized.json().catch(()=>({}));throw new Error(detail.error||'No se pudo abrir el material autorizado ('+authorized.status+').');}
+  const html=await authorized.text();
   if(current!==generation)return;
   if(!html.trim())throw new Error('El archivo de material está vacío.');
   // Si la descarga fue lenta, comprobar que nadie reclamó la sesión entretanto.
